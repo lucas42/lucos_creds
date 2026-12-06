@@ -47,16 +47,6 @@ app.locals.icon = function(name) {
 	return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
 };
 
-function validateSshKey(value, varName) {
-	if (!value) throw new Error(`${varName} is empty`);
-	if (value.includes('\r')) throw new Error(`${varName} contains carriage returns — re-store with LF-only line endings`);
-	if (value.includes('~')) throw new Error(`${varName} contains "~" — likely the old substitution workaround; re-store as raw key`);
-	if (!value.startsWith('-----BEGIN ')) throw new Error(`${varName} does not start with a PEM header`);
-	if (!value.trimEnd().endsWith('-----')) throw new Error(`${varName} does not end with a PEM footer`);
-}
-validateSshKey(process.env.UI_PRIVATE_SSH_KEY, 'UI_PRIVATE_SSH_KEY');
-fs.writeFileSync('/root/.ssh/id_ed25519', process.env.UI_PRIVATE_SSH_KEY);
-
 function assertSafeIdentifier(value, fieldName) {
 	if (value == null || value === '') throw new Error(`Invalid ${fieldName}: missing or empty`);
 	if (!/^[a-zA-Z0-9_-]+$/.test(value)) {
