@@ -14,7 +14,7 @@
     "lucos_aithne_jsclient": "^1.1.2"
   },
   "devDependencies": {
-    "folder-hash": "^4.1.4",
+    "folder-hash": "^6.0.0",
     "lucos_navbar": "^2.3.2",
     "minimizer-webpack-plugin": "^5.14.1",
     "webpack-cli": "^7.3.1"
