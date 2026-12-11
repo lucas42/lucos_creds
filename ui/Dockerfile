@@ -11,8 +11,6 @@ WORKDIR /usr/src/app
 RUN apk add openssh
 RUN mkdir ~/.ssh
 COPY ssh-config /root/.ssh/config
-RUN touch ~/.ssh/id_ed25519 # Gets populated at runtime from an environment variable
-RUN chmod 0600 ~/.ssh/id_ed25519
 
 COPY package* ./
 
