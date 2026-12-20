@@ -4,5 +4,6 @@ Host lucos_creds
 
 Host *
 	User lucos_creds_ui
+	IdentityFile /var/lib/creds_ui_ssh_key/id_ed25519
 	BatchMode yes
 	StrictHostKeyChecking accept-new

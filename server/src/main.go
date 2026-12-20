@@ -31,7 +31,7 @@ func main() {
 	}
 	slog.Info("Loaded scope vocabulary", "count", len(knownScopes))
 
-	authorizedKeys, userPermissions := parseAuthorizedKeys("authorized_keys")
+	authorizedKeys, userPermissions := parseAuthorizedKeys("authorized_keys", sidecarKeyPaths)
 	done, _ := startSftpServer(
 		port,
 		getCreateSshSigner("/var/lib/creds_store/server_key"),
