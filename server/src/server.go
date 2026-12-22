@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"os"
 	"strings"
 	"golang.org/x/crypto/ssh"
 )
@@ -601,7 +600,7 @@ func parseFileAttributes(attrs []byte) (size uint64, uid uint32, gid uint32, per
 	return
 }
 
-func startSftpServer(port string, serverPrivateKey ssh.Signer, datastore Datastore, authorizedUsers map[string]ssh.PublicKey, userPermissions map[string]ssh.Permissions) (done func() <-chan struct{}, cancel func()) {
+func startSftpServer(port string, serverPrivateKey ssh.Signer, datastore Datastore, authorizedUsers map[string]ssh.PublicKey, userPermissions map[string]ssh.Permissions) (done func() <-chan struct{}, cancel func(), err error) {
 	config := &ssh.ServerConfig{
 		PublicKeyCallback: func(connectionMetadata ssh.ConnMetadata, publicKey ssh.PublicKey) (*ssh.Permissions, error) {
 			if authorizedUsers[connectionMetadata.User()] == nil {
@@ -616,23 +615,30 @@ func startSftpServer(port string, serverPrivateKey ssh.Signer, datastore Datasto
 	}
 	config.AddHostKey(serverPrivateKey)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancelCtx := context.WithCancel(context.Background())
 
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", ":"+port)
 	if err != nil {
-		slog.Error("Failed to listen for connection", slog.Any("error", err))
-		os.Exit(3)
+		cancelCtx()
+		return nil, nil, fmt.Errorf("failed to listen for connection: %w", err)
 	}
 	slog.Info("Listening for connections", "address", listener.Addr())
 
+	closed := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		slog.Debug("Shutting down SSH Server")
 		listener.Close()
+		close(closed)
 	}()
 	go acceptConnections(listener, ctx, config, datastore)
-	return ctx.Done, cancel
+	// Blocks until the port is released, so it can be rebound immediately.
+	cancel = func() {
+		cancelCtx()
+		<-closed
+	}
+	return ctx.Done, cancel, nil
 }
 
 func acceptConnections(listener net.Listener, ctx context.Context, config *ssh.ServerConfig, datastore Datastore) {

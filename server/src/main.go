@@ -32,12 +32,16 @@ func main() {
 	slog.Info("Loaded scope vocabulary", "count", len(knownScopes))
 
 	authorizedKeys, userPermissions := parseAuthorizedKeys("authorized_keys", sidecarKeyPaths)
-	done, _ := startSftpServer(
+	done, _, err := startSftpServer(
 		port,
 		getCreateSshSigner("/var/lib/creds_store/server_key"),
 		initDatastore("/var/lib/creds_store/creds.sqlite", "/var/lib/creds_store/data_key", loganne, knownScopes),
 		authorizedKeys,
 		userPermissions,
 	)
+	if err != nil {
+		slog.Error("Failed to start server", slog.Any("error", err))
+		os.Exit(3)
+	}
 	<- done()
 }
