@@ -199,8 +199,8 @@ func TestIsPreVersionExchangeDisconnect(test *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	// Replace the default logger with a no-op logger
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Only let errors through, to keep the output readable
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
 	os.Exit(m.Run())
 }
 
@@ -223,6 +223,32 @@ func getKeyAndSigner(test *testing.T) (signer ssh.Signer, privateKeyBytes []byte
 	return
 }
 
+// Starts a server on TEST_PORT, failing the test if it can't, and returns its close function
+func mustStartSftpServer(test *testing.T, serverSigner ssh.Signer, datastore Datastore, authorizedUsers map[string]ssh.PublicKey, userPermissions map[string]ssh.Permissions) func() {
+	test.Helper()
+	_, closeServer, err := startSftpServer(TEST_PORT, serverSigner, datastore, authorizedUsers, userPermissions)
+	if err != nil {
+		test.Fatalf("Failed to start server: %s", err)
+	}
+	return closeServer
+}
+
+func TestPortCanBeReboundOnceClosed(test *testing.T) {
+	serverSigner, _ := getKeyAndSigner(test)
+	for i := 0; i < 50; i++ {
+		mustStartSftpServer(test, serverSigner, Datastore{}, nil, nil)()
+	}
+}
+
+func TestStartReturnsErrorWhenPortInUse(test *testing.T) {
+	serverSigner, _ := getKeyAndSigner(test)
+	defer mustStartSftpServer(test, serverSigner, Datastore{}, nil, nil)()
+	_, _, err := startSftpServer(TEST_PORT, serverSigner, Datastore{}, nil, nil)
+	if err == nil {
+		test.Fatal("Expected an error binding a port which is already in use")
+	}
+}
+
 /**
  * Convenience method to start a server with default test parameters
  * Authorises a single user whose private key is stored in TEST_CLIENTPATH
@@ -231,7 +257,7 @@ func getKeyAndSigner(test *testing.T) (signer ssh.Signer, privateKeyBytes []byte
 func startTestServer(test *testing.T) (func()) {
 	serverSigner, _ := getKeyAndSigner(test)
 	clientSigner, clientPrivateKey := getKeyAndSigner(test)
-	_, closeServer := startSftpServer(TEST_PORT, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()}, map[string]ssh.Permissions{})
+	closeServer := mustStartSftpServer(test, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()}, map[string]ssh.Permissions{})
 
 	err := os.WriteFile(TEST_CLIENTKEYPATH, clientPrivateKey, 0700)
 	assertNoError(test, err)
@@ -302,7 +328,7 @@ func TestDifferentUsersKey(test *testing.T) {
 	serverSigner, _ := getKeyAndSigner(test)
 	aliceSigner, alicePrivateKey := getKeyAndSigner(test)
 	bobSigner, _ := getKeyAndSigner(test)
-	_, closeServer := startSftpServer(TEST_PORT, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{"alice": aliceSigner.PublicKey(), "bob": bobSigner.PublicKey()}, map[string]ssh.Permissions{})
+	closeServer := mustStartSftpServer(test, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{"alice": aliceSigner.PublicKey(), "bob": bobSigner.PublicKey()}, map[string]ssh.Permissions{})
 	defer closeServer()
 
 	err := os.WriteFile(TEST_CLIENTKEYPATH, alicePrivateKey, 0700)
@@ -327,7 +353,7 @@ func TestStatePersistsRestart(test *testing.T) {
 	defer os.Remove(TEST_DBPATH)
 	defer os.Remove(TEST_SERVERKEYPATH)
 	clientSigner, clientPrivateKey := getKeyAndSigner(test)
-	_, closeFirstServer := startSftpServer(TEST_PORT, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()}, map[string]ssh.Permissions{})
+	closeFirstServer := mustStartSftpServer(test, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()}, map[string]ssh.Permissions{})
 
 	err := os.WriteFile(TEST_CLIENTKEYPATH, clientPrivateKey, 0700)
 	assertNoError(test, err)
@@ -337,7 +363,7 @@ func TestStatePersistsRestart(test *testing.T) {
 
 
 	closeFirstServer()
-	_, closeSecondServer := startSftpServer(TEST_PORT, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()}, map[string]ssh.Permissions{})
+	closeSecondServer := mustStartSftpServer(test, serverSigner, initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil), map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()}, map[string]ssh.Permissions{})
 	defer closeSecondServer()
 
 	assertSshCommandReturnsOutput(test, "lucos_test/production/OTHERKEY=green", "")
@@ -529,8 +555,7 @@ func TestEnvironmentRestrictedAccess(test *testing.T) {
 	serverSigner, _ := getKeyAndSigner(test)
 	clientSigner, clientPrivateKey := getKeyAndSigner(test)
 	permissions := ssh.Permissions{Extensions: map[string]string{"allowed-environment": "development"}}
-	_, closeServer := startSftpServer(
-		TEST_PORT, serverSigner,
+	closeServer := mustStartSftpServer(test, serverSigner,
 		initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil),
 		map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()},
 		map[string]ssh.Permissions{TEST_USER: permissions},
@@ -577,8 +602,7 @@ func TestMultiEnvironmentRestrictedAccess(test *testing.T) {
 	serverSigner, _ := getKeyAndSigner(test)
 	clientSigner, clientPrivateKey := getKeyAndSigner(test)
 	permissions := ssh.Permissions{Extensions: map[string]string{"allowed-environment": "development,test"}}
-	_, closeServer := startSftpServer(
-		TEST_PORT, serverSigner,
+	closeServer := mustStartSftpServer(test, serverSigner,
 		initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil),
 		map[string]ssh.PublicKey{TEST_USER: clientSigner.PublicKey()},
 		map[string]ssh.Permissions{TEST_USER: permissions},
