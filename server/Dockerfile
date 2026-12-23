@@ -2,7 +2,7 @@
 # Named stage so Dependabot can track the tag + digest.
 FROM lucas42/lucos_auth_scopes:1.3.11@sha256:19c778181f799af29a0b48e1d87a03558f5ab1ff7c3c624f9687a14239af021e AS scopes
 
-FROM golang:1.27 AS builder
+FROM golang:1.27.5 AS builder
 ARG VERSION
 ENV VERSION=$VERSION
 
