@@ -1,7 +1,7 @@
 # Vocabulary stage: canonical scope vocabulary from lucos_auth_scopes.
 # Named stage so Dependabot can track the tag + digest. Pinned to the same
 # version as server/Dockerfile's "scopes" stage — keep both pins in sync.
-FROM lucas42/lucos_auth_scopes:1.4.0@sha256:8cefc9ab6ea7b943652a3bb54bf25dee0be6e720b0b3442f3dfb86c32ee54ef0 AS scopes
+FROM lucas42/lucos_auth_scopes:1.4.2@sha256:db6f2034d5e39f211fb490131f68b3ceb0f5b520500f03fa8af17345d7b975a5 AS scopes
 
 FROM node:26.15.1-alpine
 ARG VERSION
