@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"github.com/jmoiron/sqlx"
 	"slices"
 	"strings"
@@ -312,6 +313,31 @@ func (datastore Datastore) getBuiltInCredentialsBySystemEnvironment(system strin
 	return
 }
 
+// System and environment names end up in CLIENT_KEYS, env var names and file paths, so are tightly restricted
+var systemNamePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+var keyNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+// Returns a ValidationError unless every system and environment name is well-formed.
+// Only for writes: deletes must still work on anything already stored.
+func validateSystemNames(names ...string) error {
+	for _, name := range names {
+		if !systemNamePattern.MatchString(name) {
+			return &ValidationError{fmt.Sprintf("invalid system or environment name %q: only lowercase letters, numbers, underscores and hyphens are permitted", name)}
+		}
+	}
+	return nil
+}
+
+// Returns a ValidationError if a value has control characters, other than newlines and tabs
+func validateValue(value string) error {
+	for _, ch := range value {
+		if ch < 0x20 && ch != '\n' && ch != '\t' {
+			return &ValidationError{fmt.Sprintf("value contains control character %U (check for Windows line endings)", ch)}
+		}
+	}
+	return nil
+}
+
 // Converts a given key to a normalised uppercase and checks against formats which aren't allowed modification - returning a ValidationError if it matches
 func normaliseCredentialKey(key string) (normalisedKey string, validationError error) {
 	normalisedKey = strings.ToUpper(key) // Normalise all keys to only be uppercase
@@ -327,6 +353,16 @@ func normaliseCredentialKey(key string) (normalisedKey string, validationError e
 }
 
 func (datastore Datastore) updateCredential(system string, environment string, key string, rawValue string) (err error) {
+	if err = validateSystemNames(system, environment); err != nil {
+		return
+	}
+	if !keyNamePattern.MatchString(key) {
+		err = &ValidationError{fmt.Sprintf("invalid key %q: only letters, numbers, underscores and hyphens are permitted", key)}
+		return
+	}
+	if err = validateValue(rawValue); err != nil {
+		return
+	}
 	credential := SimpleCredential{}
 	credential.System = system
 	credential.Environment = environment
@@ -350,6 +386,10 @@ func (datastore Datastore) updateCredential(system string, environment string, k
 }
 
 func (datastore Datastore) updateLinkedCredential(client_system string, client_environment string, server_system string, server_environment string, scope string) (err error) {
+	if err = validateSystemNames(client_system, client_environment, server_system, server_environment); err != nil {
+		return
+	}
+
 	// 1. Character-class validation: alphanumeric, colons (resource:action), commas (lists),
 	//    hyphens (kebab-case domain names, e.g. media-metadata:read).
 	if scope != "" {
