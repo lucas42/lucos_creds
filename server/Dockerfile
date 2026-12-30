@@ -1,6 +1,6 @@
 # Vocabulary stage: canonical scope vocabulary from lucos_auth_scopes.
 # Named stage so Dependabot can track the tag + digest.
-FROM lucas42/lucos_auth_scopes:1.4.2@sha256:db6f2034d5e39f211fb490131f68b3ceb0f5b520500f03fa8af17345d7b975a5 AS scopes
+FROM lucas42/lucos_auth_scopes:1.5.0@sha256:734f7c2bab6f99310abcb988064c6975b2eb0f48b4f1c190f015a22351599644 AS scopes
 
 FROM golang:1.27.5 AS builder
 ARG VERSION
