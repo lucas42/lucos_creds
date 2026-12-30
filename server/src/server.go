@@ -477,6 +477,12 @@ func handleSftpPackets(channel ssh.Channel, user string, allowedEnvironment stri
 				break
 			}
 			slog.Debug("READ command", "request", request, slog.Any("error", err))
+			// A client can send a READ without an OPEN, so the environment is checked here too
+			_, _, readEnvironment, _ := parseFileHandle(request.Handle)
+			if !isEnvironmentAllowed(allowedEnvironment, readEnvironment) {
+				err = errorAndCloseChannel(channel, request.Id, 3, "Access to `"+readEnvironment+"` environment is not permitted for this key") // SSH_FX_PERMISSION_DENIED
+				break
+			}
 			found, contents, readErr := readFileByHandle(user, request.Handle, datastore)
 			if readErr != nil {
 				err = readErr
