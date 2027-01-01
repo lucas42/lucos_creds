@@ -1,5 +1,6 @@
 package main
 import (
+	"fmt"
 	"testing"
 	"os"
 )
@@ -525,4 +526,33 @@ func TestDevToProdLinkRequiresReadOnlyScopes(test *testing.T) {
 	// dev→dev links are unaffected — not crossing into production.
 	assertEqual(test, "dev→dev with :write should be accepted", nil, datastore.updateLinkedCredential("lucos_test_client4", "development", "lucos_test_server", "development", "eolas:write"))
 	assertEqual(test, "dev→dev with no scope should be accepted", nil, datastore.updateLinkedCredential("lucos_test_client5", "development", "lucos_test_server", "development", ""))
+}
+
+func TestLinksToProductionByClientEnvironment(test *testing.T) {
+	datastorePath := "test_db.sqlite"
+	dataKeyPath := "test_data.key"
+	defer os.Remove(datastorePath)
+	defer os.Remove(dataKeyPath)
+	vocab := map[string]bool{"eolas:read": true, "eolas:write": true, "webhook": true}
+	datastore := initDatastore(datastorePath, dataKeyPath, MockLoganne{}, vocab)
+	link := func(clientEnvironment string, scope string) error {
+		return datastore.updateLinkedCredential("lucos_test_client", clientEnvironment, "lucos_test_server", "production", scope)
+	}
+
+	for _, scope := range []string{"eolas:read", "eolas:write", "webhook", "eolas:read,eolas:write"} {
+		assertEqual(test, "deploy with "+scope+" should be accepted", nil, link("deploy", scope))
+		assertEqual(test, "production with "+scope+" should be accepted", nil, link("production", scope))
+	}
+	assertEqual(test, "production with no scope should be accepted", nil, link("production", ""))
+	assertEqual(test, "wrong error for deploy with no scope", "Validation Error: a link from deploy to production must name at least one scope", fmt.Sprint(link("deploy", "")))
+	for _, scope := range []string{"photos:add", ",", "eolas:write,photos:add"} {
+		assertNotEqual(test, "deploy with "+scope+" should be refused", nil, link("deploy", scope))
+	}
+
+	for _, environment := range []string{"development", "test", "publish", "made-up", "Deploy", "Production"} {
+		assertEqual(test, environment+" with eolas:read should be accepted", nil, link(environment, "eolas:read"))
+		for _, scope := range []string{"eolas:write", "webhook", "eolas:read,eolas:write", ""} {
+			assertNotEqual(test, environment+" with '"+scope+"' should be refused", nil, link(environment, scope))
+		}
+	}
 }
