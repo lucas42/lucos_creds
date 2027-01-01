@@ -12,6 +12,8 @@ services:
       - "configy_sync_ssh_key:/var/lib/creds_configy_sync_ssh_key/"
     restart: always
     environment:
+      - SYSTEM
+      - ENVIRONMENT
       - LOGANNE_ENDPOINT
       - APP_ORIGIN
       - DEBUG

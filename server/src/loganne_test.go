@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"fmt"
 	"io/ioutil"
+
+	loganneclient "github.com/lucas42/lucos_loganne_goclient"
 )
 
 var latestRequest *http.Request
@@ -62,9 +64,10 @@ func TestLoganneEvent(test *testing.T) {
 	}
 	go loganneServer.Serve(listener)
 	defer loganneServer.Close()
+	test.Setenv("SYSTEM", "creds_test")
+	test.Setenv("LOGANNE_ENDPOINT", "http://localhost:7999/events")
 	loganne := Loganne{
-		endpoint:  "http://localhost:7999/events",
-		source:    "creds_test",
+		client:    loganneclient.NewWithKeyLookup(func() (string, error) { return "test-key", nil }),
 		ui_domain: "http://127.0.0.1",
 	}
 	loganne.postCredentialUpdated("test_system", "testing", "SPECIAL_URL")

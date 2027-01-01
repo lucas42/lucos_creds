@@ -19,11 +19,6 @@ func main() {
 		os.Exit(2)
 	}
 
-	loganne := Loganne{
-		endpoint: os.Getenv("LOGANNE_ENDPOINT"),
-		source: "lucos_creds",
-		ui_domain: os.Getenv("APP_ORIGIN"),
-	}
 	knownScopes := loadKnownScopes()
 	if len(knownScopes) == 0 {
 		slog.Error("Scope vocabulary is empty — refusing to start with disabled validation")
@@ -31,11 +26,14 @@ func main() {
 	}
 	slog.Info("Loaded scope vocabulary", "count", len(knownScopes))
 
+	datastore := initDatastore("/var/lib/creds_store/creds.sqlite", "/var/lib/creds_store/data_key", nil, knownScopes)
+	datastore.loganne = newLoganne(datastore, os.Getenv("ENVIRONMENT"), os.Getenv("APP_ORIGIN"))
+
 	authorizedKeys, userPermissions := parseAuthorizedKeys("authorized_keys", sidecarKeyPaths)
 	done, _, err := startSftpServer(
 		port,
 		getCreateSshSigner("/var/lib/creds_store/server_key"),
-		initDatastore("/var/lib/creds_store/creds.sqlite", "/var/lib/creds_store/data_key", loganne, knownScopes),
+		datastore,
 		authorizedKeys,
 		userPermissions,
 	)
