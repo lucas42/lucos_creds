@@ -375,15 +375,22 @@ func (datastore Datastore) updateLinkedCredential(client_system string, client_e
 		}
 	}
 
-	// 3. Dev→prod read-only guard: a link from a non-production client to a production
-	//    server must carry only read-only scopes (ending in :read). This ensures that a
-	//    compromised dev key cannot write to production. Scopeless links are also rejected
-	//    because they would grant unrestricted access.
-	//    See ADR-0003 and lucos_creds#375 for the design rationale.
-	if server_environment == "production" && client_environment != "production" {
-		if !allScopesReadOnly(scope) {
-			err = &ValidationError{"only read-only scopes (ending in :read) are permitted on a link from non-production to production"}
-			return
+	// 3. Restrict which client environments can write to production.  Only the
+	//    environments named here can; any other is limited to read-only scopes.
+	//    See the linked credentials section of the README.
+	if server_environment == "production" {
+		switch client_environment {
+		case "production":
+		case "deploy":
+			if scope == "" {
+				err = &ValidationError{"a link from deploy to production must name at least one scope"}
+				return
+			}
+		default:
+			if !allScopesReadOnly(scope) {
+				err = &ValidationError{"only read-only scopes (ending in :read) are permitted on a link to production from this environment"}
+				return
+			}
 		}
 	}
 
