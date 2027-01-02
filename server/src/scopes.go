@@ -41,8 +41,8 @@ func loadKnownScopes() map[string]bool {
 
 // allScopesReadOnly returns true iff every scope in the comma-separated list
 // ends with ":read". An empty scopeList is treated as NOT read-only — the
-// dev→prod guard uses this to reject scopeless links to production, which
-// would otherwise grant unrestricted access.
+// production-link guard uses this to reject scopeless links, which would
+// otherwise grant unrestricted access.
 func allScopesReadOnly(scopeList string) bool {
 	if scopeList == "" {
 		return false

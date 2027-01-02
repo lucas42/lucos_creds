@@ -14,7 +14,7 @@ RUN echo "53 * * * * cd `pwd` && /usr/local/bin/pipenv --quiet run python -u syn
 COPY startup.sh .
 
 COPY Pipfile* ./
-RUN pipenv install
+RUN pipenv sync
 COPY *.py ./
 
 CMD [ "./startup.sh"]

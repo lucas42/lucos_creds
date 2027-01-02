@@ -1,9 +1,9 @@
 # Vocabulary stage: canonical scope vocabulary from lucos_auth_scopes.
 # Named stage so Dependabot can track the tag + digest. Pinned to the same
 # version as server/Dockerfile's "scopes" stage — keep both pins in sync.
-FROM lucas42/lucos_auth_scopes:1.3.9@sha256:cb178a80dd7f4751dbcb5bda0543134dc353f76ec471b05b5d4a9465c261dee5 AS scopes
+FROM lucas42/lucos_auth_scopes:1.5.0@sha256:734f7c2bab6f99310abcb988064c6975b2eb0f48b4f1c190f015a22351599644 AS scopes
 
-FROM node:26-alpine
+FROM node:26.15.1-alpine
 ARG VERSION
 ENV VERSION=$VERSION
 
@@ -11,12 +11,10 @@ WORKDIR /usr/src/app
 RUN apk add openssh
 RUN mkdir ~/.ssh
 COPY ssh-config /root/.ssh/config
-RUN touch ~/.ssh/id_ed25519 # Gets populated at runtime from an environment variable
-RUN chmod 0600 ~/.ssh/id_ed25519
 
 COPY package* ./
 
-RUN npm install
+RUN npm ci
 
 COPY src .
 COPY webpack.config.js .
@@ -29,7 +27,7 @@ COPY --from=scopes /scopes.yaml ./scopes.yaml
 RUN npm run build
 
 RUN rm -rf node_modules client service-worker webpack*
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 
 ENV NODE_ENV production
 

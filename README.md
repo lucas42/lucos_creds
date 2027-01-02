@@ -68,6 +68,20 @@ Note: only **value** gets encrypted at rest.  *DO NOT* place any sensitive data 
 
 Note: *DO NOT* place any sensitive data in these fields
 
+To give the link scopes, add them after the server environment, separated by a `|`:
+
+`ssh -p 2202 creds.l42.eu "${clientsystem}/${clientenvironment} => ${serversystem}/${serverenvironment}|${scope},${scope}"`
+
+Which scopes a link to a `production` server can have depends on the client environment:
+
+| Client environment | What's allowed |
+|---|---|
+| `production` | Anything, including no scope |
+| `deploy` | Any known scopes, but at least one must be named |
+| Anything else, including new environments | Only `:read` scopes, and at least one |
+
+This is checked when a link is created or updated. Because `deploy` can write to production, an SSH key which isn't trusted with `production` mustn't be given access to `deploy` either.
+
 The credential itself will be a randomly generated alphanumeric string.
 For a given pair of serversystem/serverenvironment, multiple clientsystem/clientenvironments can be created.
 For a given pair of clientsystem/clientenvironment, each serversystem can only have ONE serverenvironment

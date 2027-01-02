@@ -61,6 +61,7 @@ func TestLoganneEvent(test *testing.T) {
 		Handler: http.HandlerFunc(mockLoganneEvent),
 	}
 	go loganneServer.Serve(listener)
+	defer loganneServer.Close()
 	loganne := Loganne{
 		endpoint:  "http://localhost:7999/events",
 		source:    "creds_test",
