@@ -30,10 +30,8 @@ workflows:
       - test
       - lucos/build:
           serial-group: << pipeline.project.slug >>/build/<< pipeline.git.branch >>
-      # Self-deploy: LUCOS_DEPLOY_ENV_BASE64 is set as a CircleCI project env var
-      # (base64-encoded production .env), so the deploy orb skips the SCP to
-      # creds.l42.eu entirely and avoids the circular dependency where this
-      # service would need itself to be up in order to deploy itself.
+      # This fetches its settings from the running lucos_creds. If that is down, see
+      # https://github.com/lucas42/lucos/blob/main/docs/runbooks/update-lucos-creds-production.md
       - lucos/deploy-avalon:
           serial-group: deploy-avalon
           requires:
