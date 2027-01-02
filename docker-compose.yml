@@ -13,8 +13,8 @@ services:
     restart: always
     environment:
       - SYSTEM
-      - ENVIRONMENT
       - LOGANNE_ENDPOINT
+      - KEY_LUCOS_LOGANNE
       - APP_ORIGIN
       - DEBUG
     healthcheck:

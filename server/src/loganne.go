@@ -1,8 +1,6 @@
 package main
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -17,39 +15,16 @@ type LoganneInterface interface {
 }
 
 type Loganne struct {
-	client    *loganneclient.Client
-	ui_domain string // The domain the UI is exposed on - used for generating URLs
+	client      *loganneclient.Client
+	configError error  // Why there's no client
+	ui_domain   string // The domain the UI is exposed on - used for generating URLs
 }
 
-// newLoganne returns a sender which uses lucos_creds's own link to lucos_loganne,
-// for the environment it's running in.
-func newLoganne(datastore Datastore, environment string, uiDomain string) Loganne {
-	return Loganne{
-		client: loganneclient.NewWithKeyLookup(func() (string, error) {
-			return datastore.getLoganneKey(environment)
-		}),
-		ui_domain: uiDomain,
-	}
-}
-
-// getLoganneKey looks up the key for lucos_creds to send to lucos_loganne.
-// Errors from here get logged, so must never include a stored value.
-func (datastore Datastore) getLoganneKey(environment string) (string, error) {
-	if environment == "" {
-		return "", errors.New("ENVIRONMENT environment variable not set")
-	}
-	credential := LinkedCredential{}
-	err := datastore.db.Get(&credential.EncryptedValue, "SELECT encryptedvalue FROM linked_credential WHERE clientsystem = 'lucos_creds' AND clientenvironment = $1 AND serversystem = 'lucos_loganne'", environment)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("lucos_creds has no link to lucos_loganne in %s", environment)
-	}
-	if err != nil {
-		return "", fmt.Errorf("reading the link to lucos_loganne: %w", err)
-	}
-	if err := credential.decrypt(datastore.dataBlockCipher); err != nil {
-		return "", fmt.Errorf("decrypting the link to lucos_loganne: %w", err)
-	}
-	return credential.PlainValue, nil
+// newLoganne never fails: nothing else can deploy while lucos_creds is down, so
+// without its Loganne settings it keeps running and logs each event it can't send.
+func newLoganne(uiDomain string) Loganne {
+	client, err := loganneclient.NewFromEnv()
+	return Loganne{client: client, configError: err, ui_domain: uiDomain}
 }
 
 // loganneCredential is what an event says about a credential.  The Loganne library
@@ -64,6 +39,10 @@ type loganneCredential struct {
 func (loganne Loganne) post(eventType string, humanReadable string, credential loganneCredential, url string) {
 	slog.Debug("Posting to loganne", "eventType", eventType, "humanReadable", humanReadable, "credential", credential)
 
+	if loganne.client == nil {
+		slog.Error("Could not send event to Loganne", "type", eventType, "error", loganne.configError)
+		return
+	}
 	// The client logs any failure, and a change isn't undone because Loganne missed it
 	loganne.client.Send(loganneclient.Event{
 		Type:          eventType,
