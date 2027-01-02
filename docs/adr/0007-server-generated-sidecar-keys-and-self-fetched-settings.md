@@ -40,7 +40,7 @@ lucas42/lucos#291 settled how to generate the sidecar keys, and agreed to replac
    - If the fetch fails, the deploy stops before changing anything. There is no automatic fallback, because a brief network problem could then deploy lucos_creds without its settings.
    - **If lucos_creds can't serve its settings**, `LUCOS_DEPLOY_ENV_BASE64` is set by hand to a single `PORT` line, and the last good deploy is rerun. The variable is then deleted, the store restored if need be, and lucos_creds deployed again with its full settings. This covers a bad release that breaks fetching as well as the loss of the host. The orb keeps its support for the variable for this purpose.
    - **A missing environment variable never stops lucos_creds from starting, apart from `PORT`.** This applies to all three containers, and to any variable added later. Whatever needs the variable logs an error instead, and access checks still refuse access. It is an exception to the estate's usual rule that a missing variable is a startup error.
-7. **`KEY_LUCOS_MONITORING` is no longer a lucos_creds CircleCI variable.** lucos_creds gets it over the same SCP as every other repo. During a normal deploy the SCP runs before the containers are recreated, while the old server is still answering. 
+7. **`KEY_LUCOS_MONITORING` is no longer a lucos_creds CircleCI variable.** lucos_creds gets it over the same SCP as every other repo. During a normal deploy the SCP runs before the containers are recreated, while the old server is still answering.
 
 ## Consequences
 
@@ -79,5 +79,6 @@ lucas42/lucos#291 settled how to generate the sidecar keys, and agreed to replac
 ## Deferred work
 
 - [lucas42/lucos_creds#600](https://github.com/lucas42/lucos_creds/issues/600): server-generated sidecar keys, per-sidecar volumes, the keyless `authorized_keys` lines, the lucos_configy volume registration, and the cutover (Decisions 1–5).
-- [lucas42/lucos_creds#708](https://github.com/lucas42/lucos_creds/issues/708): the switch to fetching its own settings, deletion of both CircleCI variables, and `KEY_LUCOS_LOGANNE` from the environment (Decisions 6–7). This replaces lucas42/lucos_creds#601.
+- [lucas42/lucos_creds#722](https://github.com/lucas42/lucos_creds/issues/722): the switch to fetching its own settings, and deletion of both CircleCI variables (Decisions 6–7). This replaces lucas42/lucos_creds#601.
+- [lucas42/lucos_creds#708](https://github.com/lucas42/lucos_creds/issues/708): `KEY_LUCOS_LOGANNE` from the environment (Decision 6). This needs lucas42/lucos_creds#722 first.
 - [lucas42/lucos_deploy_orb#208](https://github.com/lucas42/lucos_deploy_orb/issues/208): the rewrite of the `update-lucos-creds-production.md` runbook in lucas42/lucos, including recovery when lucos_creds is down or a release is broken (Decision 6).
