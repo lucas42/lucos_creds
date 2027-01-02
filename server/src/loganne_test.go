@@ -61,11 +61,11 @@ func TestLoganneEvent(test *testing.T) {
 		Handler: http.HandlerFunc(mockLoganneEvent),
 	}
 	go loganneServer.Serve(listener)
-	loganne := Loganne{
-		endpoint:  "http://localhost:7999/events",
-		source:    "creds_test",
-		ui_domain: "http://127.0.0.1",
-	}
+	defer loganneServer.Close()
+	test.Setenv("SYSTEM", "creds_test")
+	test.Setenv("LOGANNE_ENDPOINT", "http://localhost:7999/events")
+	test.Setenv("KEY_LUCOS_LOGANNE", "test-key")
+	loganne := newLoganne("http://127.0.0.1")
 	loganne.postCredentialUpdated("test_system", "testing", "SPECIAL_URL")
 
 	assertEqual(test, "Loganne request made to wrong path", "/events", latestRequest.URL.Path)

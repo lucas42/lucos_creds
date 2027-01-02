@@ -1,5 +1,7 @@
 package main
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"os"
 )
@@ -525,4 +527,88 @@ func TestDevToProdLinkRequiresReadOnlyScopes(test *testing.T) {
 	// dev→dev links are unaffected — not crossing into production.
 	assertEqual(test, "dev→dev with :write should be accepted", nil, datastore.updateLinkedCredential("lucos_test_client4", "development", "lucos_test_server", "development", "eolas:write"))
 	assertEqual(test, "dev→dev with no scope should be accepted", nil, datastore.updateLinkedCredential("lucos_test_client5", "development", "lucos_test_server", "development", ""))
+}
+
+func TestLinksToProductionByClientEnvironment(test *testing.T) {
+	datastorePath := "test_db.sqlite"
+	dataKeyPath := "test_data.key"
+	defer os.Remove(datastorePath)
+	defer os.Remove(dataKeyPath)
+	vocab := map[string]bool{"eolas:read": true, "eolas:write": true, "webhook": true}
+	datastore := initDatastore(datastorePath, dataKeyPath, MockLoganne{}, vocab)
+	link := func(clientEnvironment string, scope string) error {
+		return datastore.updateLinkedCredential("lucos_test_client", clientEnvironment, "lucos_test_server", "production", scope)
+	}
+
+	for _, scope := range []string{"eolas:read", "eolas:write", "webhook", "eolas:read,eolas:write"} {
+		assertEqual(test, "deploy with "+scope+" should be accepted", nil, link("deploy", scope))
+		assertEqual(test, "production with "+scope+" should be accepted", nil, link("production", scope))
+	}
+	assertEqual(test, "production with no scope should be accepted", nil, link("production", ""))
+	assertEqual(test, "wrong error for deploy with no scope", "Validation Error: a link from deploy to production must name at least one scope", fmt.Sprint(link("deploy", "")))
+	for _, scope := range []string{"photos:add", ",", "eolas:write,photos:add"} {
+		assertNotEqual(test, "deploy with "+scope+" should be refused", nil, link("deploy", scope))
+	}
+
+	for _, environment := range []string{"development", "test", "publish", "made-up"} {
+		assertEqual(test, environment+" with eolas:read should be accepted", nil, link(environment, "eolas:read"))
+		for _, scope := range []string{"eolas:write", "webhook", "eolas:read,eolas:write", ""} {
+			assertNotEqual(test, environment+" with '"+scope+"' should be refused", nil, link(environment, scope))
+		}
+	}
+	// Names are matched exactly: other capitalisations aren't valid environment names at all
+	for _, environment := range []string{"Deploy", "Production"} {
+		assertNotEqual(test, environment+" should be refused", nil, link(environment, "eolas:read"))
+	}
+}
+
+func TestWritesRejectMalformedNamesAndValues(t *testing.T) {
+	datastore := initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil)
+	defer os.Remove(TEST_DBPATH)
+	defer os.Remove(TEST_SERVERKEYPATH)
+
+	badNames := []string{"", "set lucos_notes", "a;b", "a=b", "a|b", "a:b", "a,b", "a@b", "a/b", "a\nb", "LucOS", "café"}
+	for _, bad := range badNames {
+		assertValidationError(t, datastore.updateCredential(bad, "testing", "KEY1", "value"), fmt.Sprintf("system %q", bad))
+		assertValidationError(t, datastore.updateCredential("lucos_test", bad, "KEY1", "value"), fmt.Sprintf("environment %q", bad))
+		for position := 0; position < 4; position++ {
+			names := []string{"lucos_client", "testing", "lucos_server", "testing"}
+			names[position] = bad
+			assertValidationError(t, datastore.updateLinkedCredential(names[0], names[1], names[2], names[3], ""), fmt.Sprintf("link field %d %q", position, bad))
+		}
+	}
+	for _, key := range []string{"", "A B", "A;B", "A\nB", "A.B"} {
+		assertValidationError(t, datastore.updateCredential("lucos_test", "testing", key, "value"), fmt.Sprintf("key %q", key))
+	}
+	for _, value := range []string{"a\r\nb", "a\r", "a\x00b", "a\x1bb"} {
+		assertValidationError(t, datastore.updateCredential("lucos_test", "testing", "KEY1", value), fmt.Sprintf("value %q", value))
+	}
+	systemEnvironments, err := datastore.getAllSystemEnvironments()
+	assertNoError(t, err)
+	assertEqual(t, "nothing refused should have been stored", 0, len(systemEnvironments))
+
+	assertNoError(t, datastore.updateCredential("lucos_test-2", "pr_1", "Mixed-Key_1", "line one\nline\ttwo\n"))
+}
+
+func TestDeletesAllowNamesWhichWouldNowBeRefused(t *testing.T) {
+	datastore := initDatastore(TEST_DBPATH, TEST_SERVERKEYPATH, MockLoganne{}, nil)
+	defer os.Remove(TEST_DBPATH)
+	defer os.Remove(TEST_SERVERKEYPATH)
+
+	// Inserted directly, as the write paths no longer allow these
+	datastore.db.MustExec("INSERT INTO credential(system, environment, key, encryptedvalue) VALUES('set lucos_notes', 'testing', 'KEY1', x'00')")
+	datastore.db.MustExec("INSERT INTO linked_credential(clientsystem, clientenvironment, serversystem, serverenvironment, encryptedvalue) VALUES('set lucos_notes', 'testing', 'write lucos_notes', 'testing', zeroblob(64))")
+
+	assertNoError(t, datastore.deleteCredential("set lucos_notes", "testing", "KEY1"))
+	assertNoError(t, datastore.deleteLinkedCredential("set lucos_notes", "testing", "write lucos_notes"))
+	systemEnvironments, err := datastore.getAllSystemEnvironments()
+	assertNoError(t, err)
+	assertEqual(t, "both rows should be gone", 0, len(systemEnvironments))
+}
+
+func assertValidationError(t *testing.T, err error, description string) {
+	var validationError *ValidationError
+	if !errors.As(err, &validationError) {
+		t.Errorf("Expected a validation error for %s, got %v", description, err)
+	}
 }

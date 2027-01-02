@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import { createAuthMiddleware, csrfMiddleware } from './auth.js';
+import { knownScopes } from './scopes.js';
 import { execFile as execFileCb } from 'child_process';
 import { promisify } from 'util';
 const execFile = promisify(execFileCb);
@@ -28,15 +29,23 @@ app.set('trust proxy', 1);
 // Expose AITHNE_ORIGIN to all EJS templates for the navbar keepalive attribute.
 app.locals.AITHNE_ORIGIN = process.env.AITHNE_ORIGIN ?? 'https://aithne.l42.eu';
 
-function validateSshKey(value, varName) {
-	if (!value) throw new Error(`${varName} is empty`);
-	if (value.includes('\r')) throw new Error(`${varName} contains carriage returns — re-store with LF-only line endings`);
-	if (value.includes('~')) throw new Error(`${varName} contains "~" — likely the old substitution workaround; re-store as raw key`);
-	if (!value.startsWith('-----BEGIN ')) throw new Error(`${varName} does not start with a PEM header`);
-	if (!value.trimEnd().endsWith('-----')) throw new Error(`${varName} does not end with a PEM footer`);
-}
-validateSshKey(process.env.UI_PRIVATE_SSH_KEY, 'UI_PRIVATE_SSH_KEY');
-fs.writeFileSync('/root/.ssh/id_ed25519', process.env.UI_PRIVATE_SSH_KEY);
+// Icons for the button set, as inline SVG (lucas42/lucos_creds#385 — the previous
+// unicode glyphs came from Unicode blocks with poor Android font coverage). Decorative:
+// each button also carries a visible or visually-hidden text label, so the SVGs are
+// aria-hidden and contribute nothing to the accessible name.
+const ICON_PATHS = {
+	eye: '<path d="M1 12S5 5 12 5s11 7 11 7-4 7-11 7-11-7-11-7Z"/><circle cx="12" cy="12" r="3"/>',
+	pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+	trash: '<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+	refresh: '<path d="M4 12a8 8 0 0 1 14.5-4.5"/><path d="M20 12a8 8 0 0 1-14.5 4.5"/><path d="M18 4v4h-4"/><path d="M6 20v-4h4"/>',
+	plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+	link: '<path d="M10 14.5l4-4"/><path d="M11.5 7.5l1-1a4 4 0 0 1 5.5 5.5l-1 1"/><path d="M12.5 17.5l-1 1a4 4 0 0 1-5.5-5.5l1-1"/>',
+};
+app.locals.icon = function(name) {
+	const paths = ICON_PATHS[name];
+	if (!paths) throw new Error(`Unknown icon: ${name}`);
+	return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
+};
 
 function assertSafeIdentifier(value, fieldName) {
 	if (value == null || value === '') throw new Error(`Invalid ${fieldName}: missing or empty`);
@@ -154,10 +163,11 @@ app.get('/update-simple-credential', catchErrors(async (req, res) => {
 	});
 }));
 app.post('/update-simple-credential', catchErrors(async (req, res) => {
-	const { system, environment, key, value } = req.body;
+	const { system, environment, key, value: rawValue } = req.body;
 	assertSafeIdentifier(system, 'system');
 	assertSafeIdentifier(environment, 'environment');
 	assertSafeIdentifier(key, 'key');
+	const value = rawValue?.replaceAll(/\r\n/g, '\n').replaceAll(/\r/g, '\n');
 	const params = new URLSearchParams({system, environment, key});
 	if (!value) { // Doing an update without a value causes a delete - check the user wants to do this by redirecting to the delete page instead
 		res.redirect(303, '/delete-simple-credential?'+params.toString());
@@ -260,6 +270,11 @@ app.get('/update-linked-credential', catchErrors(async (req, res) => {
 		if (!serverenvironment) serverenvironment = existingCredential.server_environment;
 	}
 	scope = scope || '';
+	const selectedScopes = scope.split(',').map(s => s.trim()).filter(Boolean);
+	const knownScopeNames = new Set(knownScopes.map(({ scope: s }) => s));
+	// Scopes already on the credential that have since fallen out of the vocabulary —
+	// kept selectable (and pre-checked) rather than silently dropped from the form.
+	const legacyScopes = selectedScopes.filter(s => !knownScopeNames.has(s));
 	const availableSystems = Object.keys(systems);
 	availableSystems.sort();
 	const availableEnvironments = Object.keys(environments);
@@ -271,12 +286,18 @@ app.get('/update-linked-credential', catchErrors(async (req, res) => {
 		clientenvironment,
 		serversystem,
 		serverenvironment,
-		credentialScope: scope,
+		knownScopes,
+		selectedScopes,
+		legacyScopes,
 		error,
 	});
 }));
 app.post('/update-linked-credential', catchErrors(async (req, res) => {
-	const { clientsystem, clientenvironment, serversystem, serverenvironment, scope } = req.body;
+	const { clientsystem, clientenvironment, serversystem, serverenvironment } = req.body;
+	// Checkbox inputs share the "scope" name: express gives an array for 2+ checked,
+	// a bare string for exactly 1, and undefined for none — normalise to a comma list.
+	const scopeValues = req.body.scope;
+	const scope = Array.isArray(scopeValues) ? scopeValues.join(',') : (scopeValues || '');
 	if (!clientsystem || !clientenvironment || !serversystem || !serverenvironment) {
 		const params = new URLSearchParams(req.body);
 		params.append('error', "All fields are required");

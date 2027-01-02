@@ -94,13 +94,55 @@ func TestCreatingDataKey(test *testing.T) {
 
 /**
  * Tests that the authorized_keys file in the repo can be parsed without blowing up
- * In future, might be worth a more thorough test of the parse function against various valid and invalid files.
- * But for now, the only file the function is being run against is the one in the repo,
- * so as long it works with that one, it'll do.
  */
 func TestAuthorizedKeys(test *testing.T) {
-	keyMap, permissionsMap := parseAuthorizedKeys("authorized_keys")
+	dir := test.TempDir()
+	sidecars := map[string]string{
+		"lucos_creds_ui":           dir + "/ui_key",
+		"lucos_creds_configy_sync": dir + "/configy_sync_key",
+	}
+	keyMap, permissionsMap := parseAuthorizedKeys("authorized_keys", sidecars)
 	assertEqual(test, "Unexpected number of keys found in authorized_keys files", 5, len(keyMap))
 	assertEqual(test, "lucos-agent-coding-sandbox should be restricted to development and test environments", "development,test", permissionsMap["lucos-agent-coding-sandbox"].Extensions["allowed-environment"])
 	assertEqual(test, "lucas should have no environment restrictions", "", permissionsMap["lucas"].Extensions["allowed-environment"])
+
+	// Keys are generated on first parse and reused on the next
+	secondKeyMap, _ := parseAuthorizedKeys("authorized_keys", sidecars)
+	assertEqual(test, "sidecar key changed between parses", string(keyMap["lucos_creds_ui"].Marshal()), string(secondKeyMap["lucos_creds_ui"].Marshal()))
+	fileInfo, err := os.Lstat(sidecars["lucos_creds_ui"])
+	assertNoError(test, err)
+	assertEqual(test, "Incorrect permissions on sidecar key", "-rw-------", fileInfo.Mode().String())
+}
+
+func writeAuthorizedKeys(test *testing.T, content string) string {
+	path := test.TempDir() + "/authorized_keys"
+	assertNoError(test, os.WriteFile(path, []byte(content), 0600))
+	return path
+}
+
+func TestKeylessLineForNonSidecarFails(test *testing.T) {
+	sidecars := map[string]string{"sidecar": test.TempDir() + "/key"}
+	_, _, err := loadAuthorizedKeys(writeAuthorizedKeys(test, "sidecar\nsomeone_else\n"), sidecars)
+	if err == nil {
+		test.Error("Expected an error for a keyless line for a non-sidecar principal")
+	}
+}
+
+func TestMissingSidecarPrincipalFails(test *testing.T) {
+	sidecars := map[string]string{"sidecar": test.TempDir() + "/key"}
+	_, _, err := loadAuthorizedKeys(writeAuthorizedKeys(test, ""), sidecars)
+	if err == nil {
+		test.Error("Expected an error when a sidecar principal has no line")
+	}
+}
+
+func TestUnparseableSidecarKeyFails(test *testing.T) {
+	keyPath := test.TempDir() + "/key"
+	assertNoError(test, os.WriteFile(keyPath, []byte("not a key"), 0600))
+	_, _, err := loadAuthorizedKeys(writeAuthorizedKeys(test, "sidecar\n"), map[string]string{"sidecar": keyPath})
+	if err == nil {
+		test.Error("Expected an error for an unparseable existing key")
+	}
+	contents, _ := os.ReadFile(keyPath)
+	assertEqual(test, "Unparseable key was overwritten", "not a key", string(contents))
 }
