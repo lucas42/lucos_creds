@@ -19,11 +19,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	loganne := Loganne{
-		endpoint: os.Getenv("LOGANNE_ENDPOINT"),
-		source: "lucos_creds",
-		ui_domain: os.Getenv("APP_ORIGIN"),
-	}
+	loganne := newLoganne(os.Getenv("APP_ORIGIN"))
 	knownScopes := loadKnownScopes()
 	if len(knownScopes) == 0 {
 		slog.Error("Scope vocabulary is empty — refusing to start with disabled validation")

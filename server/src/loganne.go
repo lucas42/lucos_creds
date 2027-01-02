@@ -1,18 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"net/url"
-	"os"
-	"time"
-)
 
-var loganneHTTPClient = &http.Client{Timeout: 5 * time.Second}
+	loganneclient "github.com/lucas42/lucos_loganne_goclient"
+)
 
 type LoganneInterface interface {
 	postCredentialUpdated(string, string, string)
@@ -21,50 +15,45 @@ type LoganneInterface interface {
 }
 
 type Loganne struct {
-	endpoint  string // The endpoint of a loganne server to post to
-	source    string // The system to send to loganne as "source"
-	ui_domain string // The domain the UI is exposed on - used for generating URLs
+	client      *loganneclient.Client
+	configError error  // Why there's no client
+	ui_domain   string // The domain the UI is exposed on - used for generating URLs
 }
 
-func (loganne Loganne) post(eventType string, humanReadable string, credential NormalisedCredential, url string) {
+// newLoganne never fails: nothing else can deploy while lucos_creds is down, so
+// without its Loganne settings it keeps running and logs each event it can't send.
+func newLoganne(uiDomain string) Loganne {
+	client, err := loganneclient.NewFromEnv()
+	return Loganne{client: client, configError: err, ui_domain: uiDomain}
+}
 
-	// Clear the value in the credential to ensure it doesn't get logged
-	credential.Value = ""
-	slog.Debug("Posting to loganne", "eventType", eventType, "humanReadable", humanReadable, "url", loganne.endpoint, "credential", credential)
+// loganneCredential is what an event says about a credential.  The Loganne library
+// sends whatever it's given, so this deliberately has nowhere to put a value.
+type loganneCredential struct {
+	System      string `json:"system"`
+	Environment string `json:"environment"`
+	Key         string `json:"key"`
+	Scope       string `json:"scope,omitempty"`
+}
 
-	data := map[string]interface{}{
-		"source":  loganne.source,
-		"type": eventType,
-		"humanReadable": humanReadable,
-		"credential": credential,
-	}
-	if url != "" {
-		data["url"] = url
-	}
+func (loganne Loganne) post(eventType string, humanReadable string, credential loganneCredential, url string) {
+	slog.Debug("Posting to loganne", "eventType", eventType, "humanReadable", humanReadable, "credential", credential)
 
-	postData, _ := json.Marshal(data)
-	req, err := http.NewRequest("POST", loganne.endpoint, bytes.NewBuffer(postData))
-	if err != nil {
-		slog.Warn("Error occured whilst posting to Loganne", slog.Any("error", err))
+	if loganne.client == nil {
+		slog.Error("Could not send event to Loganne", "type", eventType, "error", loganne.configError)
 		return
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", os.Getenv("SYSTEM"))
-	response, err := loganneHTTPClient.Do(req)
-	if err != nil {
-		slog.Warn("Error occured whilst posting to Loganne", slog.Any("error", err))
-		return
-	}
-	if response.StatusCode != http.StatusAccepted {
-		defer response.Body.Close()
-		body, _ := io.ReadAll(response.Body)
-		slog.Warn("Unexpected status code returned by Loganne", "statusCode", response.StatusCode, "body", string(body))
-		return
-	}
+	// The client logs any failure, and a change isn't undone because Loganne missed it
+	loganne.client.Send(loganneclient.Event{
+		Type:          eventType,
+		HumanReadable: humanReadable,
+		URL:           url,
+		Extra:         map[string]any{"credential": credential},
+	})
 }
 
 func (loganne Loganne) postCredentialUpdated(system string, environment string, key string) {
-	credential := NormalisedCredential{ System: system, Environment: environment, Key: key }
+	credential := loganneCredential{ System: system, Environment: environment, Key: key }
 	loganneMessage := fmt.Sprintf("Credential %s updated in %s (%s)", credential.Key, credential.System, credential.Environment)
 	credurl := ""
 	if loganne.ui_domain != "" {
@@ -74,7 +63,7 @@ func (loganne Loganne) postCredentialUpdated(system string, environment string, 
 }
 
 func (loganne Loganne) postCredentialDeleted(system string, environment string, key string) {
-	credential := NormalisedCredential{ System: system, Environment: environment, Key: key }
+	credential := loganneCredential{ System: system, Environment: environment, Key: key }
 	loganneMessage := fmt.Sprintf("Credential %s deleted from %s (%s)", credential.Key, credential.System, credential.Environment)
 	loganne.post("credentialDeleted", loganneMessage, credential, "")
 }
@@ -82,7 +71,7 @@ func (loganne Loganne) postCredentialDeleted(system string, environment string, 
 // postLinkedCredentialUpdated is used for the client-side credential event when a linked credential is
 // created or updated. Scope is a per-client permission, so it belongs on the client credential event.
 func (loganne Loganne) postLinkedCredentialUpdated(system string, environment string, key string, scope string) {
-	credential := NormalisedCredential{ System: system, Environment: environment, Key: key, Scope: scope }
+	credential := loganneCredential{ System: system, Environment: environment, Key: key, Scope: scope }
 	scopePart := ""
 	if scope != "" {
 		scopePart = fmt.Sprintf(" with scope %q", scope)

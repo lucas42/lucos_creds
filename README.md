@@ -31,6 +31,9 @@ For code coverage, run tests with:
 Then, to view coverage report in browser, run:
 `go tool cover -html=coverage.out`
 
+## Loganne events
+Changes to credentials are sent to [lucos_loganne](https://github.com/lucas42/lucos_loganne), which needs `SYSTEM`, `LOGANNE_ENDPOINT` and `KEY_LUCOS_LOGANNE` (from a link to lucos_loganne with the `loganne:write` scope). Without any of those, the server keeps running and logs an error for each event instead. That's deliberate: nothing else can deploy while lucos_creds is down.
+
 ## Backing Up
 Copy the directory from the docker host at /var/lib/docker/volumes/lucos\_creds\_store/\_data/
 
