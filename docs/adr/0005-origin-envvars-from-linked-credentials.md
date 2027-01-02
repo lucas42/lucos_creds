@@ -1,7 +1,6 @@
 # ADR-0005: Deriving client origin environment variables from linked credentials
 
-**Date:** 2026-07-19
-**Status:** Proposed
+**Date:** 2027-01-02
 **Discussion:** [lucas42/lucos_creds#470](https://github.com/lucas42/lucos_creds/issues/470), raised from [lucas42/lucos_time#330](https://github.com/lucas42/lucos_time/issues/330). Direction on naming, on blocking origin-less links, and on preserving sync asynchrony given by lucas42 on lucas42/lucos_creds#470.
 
 ## Context
@@ -17,7 +16,7 @@ A linked credential binds a *client* system/environment to a *server* system/env
 | Origin var pointed at | production | production |
 | **Correct fix** | **re-point the origin** | **re-link the credential** |
 
-Same drift, opposite remedies. Diagnosing each took a per-system investigation: reading the service's auth code to interpret 401-vs-403 (the split is service-specific, not an estate convention), then hash-comparing key values against the server's `CLIENT_KEYS`. Both issues were still open when this ADR was written.
+Same drift, opposite remedies. Diagnosing each took a per-system investigation: reading the service's auth code to interpret 401-vs-403 (the split is service-specific, not an estate convention), then hash-comparing key values against the server's `CLIENT_KEYS`. Both issues were still open when this ADR was first drafted, in July 2026.
 
 The value of deriving both variables from one link is not that it fixes these faster — it is that **the divergence becomes unexpressible**. There is no "which half is wrong?" question when there is only one half.
 
@@ -25,20 +24,20 @@ The value of deriving both variables from one link is not that it fixes these fa
 
 1. **The key half already works this way.** `getClientCredentialsBySystemEnvironment` (`server/src/storage.go`) emits `KEY_<SERVERSYSTEM>` per link row, and `normaliseCredentialKey` rejects hand-set keys beginning `KEY_`. Precedent exists both for a mechanically-derived name and for defending it from manual edits.
 2. **`configy_sync` already derives origin strings per environment**, writing each system's own `APP_ORIGIN`: `http://localhost:{http_port}` (development) and `https://{domain}` (production), **only when both `domain` and `http_port` are present**.
-3. **`updateLinkedCredential` already has a validation chain** — character class, scope vocabulary, then ADR-0003's dev→prod read-only guard. A new precondition slots in as a fourth step in an established pattern.
+3. **`updateLinkedCredential` already has a validation chain** — character class, scope vocabulary, then the limits on which client environments can write to production (which began as ADR-0003's dev→prod read-only guard). A new precondition slots in as a fourth step in an established pattern.
 4. **`type: config` marks auto-managed credentials** (`config_keys := []string{"PORT", "APP_ORIGIN"}`), and `cleanupRemovedSystems` in `configy_sync/sync.py` keys orphan-deletion off exactly that type.
 
 ### What was verified for this ADR
 
-Measured on 2026-07-19 against `origin/main` of both repos and the live `development` half of the credential store. The store's `production` half is not readable by the agent key (ADR-0002 environment restriction), so findings below are **development-visible only** where stated.
+Measured on 2026-07-19 against `origin/main` of both repos and the live `development` half of the credential store. The store's `production` half is not readable by the agent key (ADR-0002 environment restriction), so findings below are **development-visible only** where stated. The findings about link targets and existing variables were measured again on 2027-01-02, because every Loganne client had been given a linked credential in the meantime.
 
-- **`config/systems.yaml`: 41 systems, 33 with `domain`, 31 with `http_port`, 31 with both.** Ten systems have no derivable origin. Two of them (`lucos_dns`, `lucos_dns_secondary`) have a `domain` but no `http_port`; none has `http_port` without `domain`.
-- **No origin-less system is currently the target of a linked credential.** All 11 observed link targets (`lucos_aithne`, `lucos_arachne`, `lucos_configy`, `lucos_contacts`, `lucos_eolas`, `lucos_loganne`, `lucos_media_manager`, `lucos_media_metadata_api`, `lucos_monitoring`, `lucos_photos`, `lucos_private`) have both `domain` and `http_port`. **This is the load-bearing check** — it makes the blocking rule below a guard against future mistakes rather than a migration.
+- **`config/systems.yaml`: 41 systems, 33 with `domain`, 31 with `http_port`, 31 with both** in July 2026 (43 systems, 33 with both, in January 2027). Of the ten systems with no derivable origin in July, two (`lucos_dns`, `lucos_dns_secondary`) had a `domain` but no `http_port`; none had `http_port` without `domain`.
+- **No origin-less system is currently the target of a linked credential.** All 11 targets found in development in January 2027 (`lucos_aithne`, `lucos_arachne`, `lucos_configy`, `lucos_contacts`, `lucos_eolas`, `lucos_images`, `lucos_loganne`, `lucos_media_manager`, `lucos_media_metadata_api`, `lucos_photos`, `lucos_private`) have both `domain` and `http_port`. **This is the load-bearing check** — it makes the blocking rule below a guard against future mistakes rather than a migration.
 - **The credential store contains systems absent from `config/systems.yaml`** — `lucos_agent`, `lucos_contacts_fb_import`, `lucos_contacts_gphotos_import`, `lucos_scheduled_scripts`, `lucos_search_component`, `external_calendar`, `local_testing`, `lucos_test`, `test_app`, and two malformed entries (`set lucos_notes`, `write lucos_notes`). These are *clients*, never link targets, so they are unaffected — and none has `domain` or `http_port`, so none would gain an `INTERNAL_ORIGIN` and none could be a link target under the rule below. **Say `config/systems.yaml`, not "absent from `lucos_configy`":** four of the above (`lucos_agent`, `lucos_contacts_fb_import`, `lucos_contacts_gphotos_import` in `scripts.yaml`; `lucos_search_component` in `components.yaml`) *are* registered in configy, just not as systems — so "no configy record" is the wrong reason for the conclusion above, even though the conclusion stands. Audited across all three registries on lucas42/lucos_creds#473 (2026-08-06), which settled that a creds "system" is a *principal* while a configy "system" is a *deployed unit*, and that divergence between them is legitimate in both directions.
 - **The "dev = localhost" assumption is false.** In development the dominant inter-system origin form is **not** `localhost` but the Docker host gateway — `http://172.17.0.1:{port}` (majority) or `http://host.docker.internal:{port}` (`lucos_aithne`, `lucos_loganne`, `lucos_notes`, `lucos_media_seinn`, which declare `extra_hosts: "host.docker.internal:host-gateway"`). A containerised client cannot reach a sibling service on `localhost`; that address is its own container.
 - **The same system needs two different development origins depending on who dereferences the URL.** `lucos_arachne` holds `AITHNE_ORIGIN=http://localhost:8039` (a redirect the *user's browser* follows) alongside `AITHNE_JWKS_URL=http://172.17.0.1:8039/...` (a *server-side* fetch). Both address `lucos_aithne`; both are correct.
 - **No internal-network origins exist in production.** No `docker-compose*.yml` in the estate addresses another lucos system by container name, and every production-pointing origin value observed is the public `https://{domain}`.
-- **Only ~19% of the existing origin "zoo" is backed by a linked credential** — 13 of 66 origin-shaped variables across development environments. The unmigratable remainder is dominated by `lucos_aithne` (20 — OIDC discovery/JWKS, fetched without a client key), `lucos_schedule_tracker` (15 — not a link target at all) and `lucos_loganne` (13).
+- **Around 40% of the existing origin "zoo" is backed by a linked credential** — 28 of 67 variables holding another system's address, across the development environments of systems in `config/systems.yaml`. In July 2026 it was 13 of 66. The difference is mostly Loganne: all 15 systems with a `LOGANNE_ENDPOINT` now also have a link to `lucos_loganne`. Most of the rest are for `lucos_aithne` (OIDC discovery and JWKS, mostly fetched without a client key) and `lucos_schedule_tracker` (14, not a link target yet).
 
 Fact 2 above therefore does **not** mean the needed string already exists: it is correct for production and wrong for development.
 
@@ -116,15 +115,27 @@ The verification that this set is empty is therefore a **prerequisite to impleme
 Two ways to discharge it, and the choice belongs to whoever implements:
 
 - **Audit first (preferred).** Enumerate production links whose server system lacks an origin, confirm the set is empty (or fix what it finds), then enable the check unconditionally. Keeps the rule simple.
-- **Grandfather.** Apply the precondition only where the client→server pair is new, exempting re-issuance of existing links. Avoids the rotation hazard without the audit, at the cost of a permanently more complicated rule and links that silently never gain an `ORIGIN_*`.
+- **Exempt existing links.** Apply the precondition only where the client→server pair is new, exempting re-issuance of existing links. Avoids the rotation hazard without the audit, at the cost of a permanently more complicated rule and links that silently never gain an `ORIGIN_*`.
 
-The audit is preferred because the development evidence suggests the set is empty, in which case grandfathering buys complexity for nothing.
+The audit is preferred because the development evidence suggests the set is empty, in which case an exemption buys complexity for nothing.
 
 ### 7. The refusal applies only to environments creds holds origin data for
 
 `sync.py` iterates `["development", "production"]`, so no other environment ever has an `INTERNAL_ORIGIN`. Applying decision 6 literally would make **every link in a test environment illegal** — and ADR-0002 names a `test`→`test` linked credential as the canonical way to hold a legitimately non-production test secret. Blocking on absence-of-data would render the deliberately-open environment namespace unusable.
 
 So the refusal fires only when the `serverenvironment` is one creds syncs origin data for (currently `development` and `production`). Links in other environments are permitted and simply receive no `ORIGIN_*` variable. If test environments later need real origins, the fix is for configy to grow test data — a change to decision 3, not to this one.
+
+### 8. `ORIGIN_<SERVERSYSTEM>` is the estate-wide convention for reaching a system you hold a key for
+
+This isn't only a lucos_creds feature. Any system which calls another using a linked credential should get that system's address from `ORIGIN_<SERVERSYSTEM>`:
+
+- **New code uses it from the outset.** Don't create a hand-maintained variable, such as `EOLAS_ORIGIN`, for a system that the client has a link to.
+- **Existing code adopts it in due course**, usually when it's being changed for another reason. The old variable is then deleted.
+- **The client adds the path.** `LOGANNE_ENDPOINT` becomes `ORIGIN_LUCOS_LOGANNE` followed by `/events`. The path is part of the server's API, so it belongs in code.
+- **It's only for requests between servers.** An address which a user's browser will follow can differ in development (see decision 3), so it needs a separate variable.
+- **Without a link, nothing changes.** Those variables keep the `*_ORIGIN` and `*_ENDPOINT` names from lucas42/lucos#148. If a link is added later, as is likely for `lucos_schedule_tracker`, this convention applies from then on.
+
+The convention is documented in `docs/engineering-patterns.md` in lucas42/lucos, next to the existing one for `*_ORIGIN` and `*_ENDPOINT`, and in the instructions that agents follow. That happens as soon as lucos_creds provides the variables, and not before, as new code would otherwise rely on something that doesn't exist.
 
 ## Consequences
 
@@ -138,8 +149,9 @@ So the refusal fires only when the `serverenvironment` is one creds syncs origin
 
 ### Negative (honest trade-offs)
 
-- **The zoo mostly survives.** Only ~19% of existing origin-shaped variables are backed by a linked credential, so "tidy up gradually, system by system" has a hard ceiling at roughly a fifth of them. `LOGANNE_ENDPOINT`, `SCHEDULE_TRACKER_ENDPOINT` and `AITHNE_JWKS_URL` **cannot** migrate under this design: there is no link row to hang them off. This is principled rather than a shortfall — the bug being fixed is "a key and an origin disagree", which can only exist where there is a key — but it should not be mistaken for a general solution to origin configuration.
-- **`*_ENDPOINT` variables are out of scope by construction.** `ORIGIN_*` is strictly an origin; a full URL with a path (`https://loganne.l42.eu/events`) cannot be expressed. The lucas42/lucos#148 `*_ORIGIN`/`*_ENDPOINT` distinction is load-bearing here, not cosmetic.
+- **Much of the zoo survives for now.** Only around 40% of these variables are backed by a linked credential today. `LOGANNE_ENDPOINT` can now go away, one client at a time, as every system that has it also has a link to `lucos_loganne`. `SCHEDULE_TRACKER_ENDPOINT` could follow if its clients are given links, which would need no change to this design. `AITHNE_JWKS_URL` mostly can't, as fetching public keys needs no credential. This is principled rather than a shortfall — the bug being fixed is "a key and an origin disagree", which can only exist where there is a key — but it should not be mistaken for a general solution to origin configuration.
+- **Replacing an `*_ENDPOINT` variable means a small code change, not just a rename.** `ORIGIN_*` is strictly an origin, so the client has to add the path itself.
+- **Two similar names will coexist for a while.** `LUCOS_CONTACTS_ORIGIN` is maintained by hand and `ORIGIN_LUCOS_CONTACTS` is derived, which is easy to mix up until the older ones are gone.
 - **It deepens creds' dependency on configy data.** The dependency and its empty-response guard already exist, but origin data becomes load-bearing for inter-system auth *working at all*, not merely for a system knowing its own address. Bad configy data now has a wider blast radius. Decision 6 deliberately does not widen the *availability* dependency.
 - **Propagation is eventual.** Hourly sync plus a redeploy before a value reaches a running service. Fine for steady state; not a live control plane.
 - **Decision 4 imposes a per-client compose change** and would break a client not running in a container.
@@ -151,17 +163,18 @@ lucas42/lucos_creds#470 stated that this proposal "doesn't retire the scope trap
 
 ### Explicitly not decided here
 
-- Whether the estate should migrate the remaining ~80% of origin variables to a configy-derived mechanism **not** tied to a credential link. That is a larger question, and it overlaps the dependency modelling in `lucos_repos` ADR-0006 (the C4 estate model), which is the more natural home for "which systems talk to which".
+- Whether variables that have no credential link behind them should also be derived from configy. That is a larger question, and it overlaps the dependency modelling in `lucos_repos` ADR-0006 (the C4 estate model), which is the more natural home for "which systems talk to which".
 - Any change to `APP_ORIGIN`'s existing derivation or to its conjunctive gate.
-- Retirement of any existing origin variable. Adoption is per-client and separately tracked.
+- When each existing client adopts `ORIGIN_*`. Decision 8 sets the direction, but adoption is per-client and separately tracked.
 
 ## Deferred work
 
-Per convention these are raised as GitHub issues before this ADR is complete; the coordinator has asked to commission implementation tickets separately once this ADR settles, so they are enumerated here rather than filed from this branch:
+These will be raised as GitHub issues as soon as this ADR is merged, except where a ticket is already named:
 
 0. **Prerequisite — audit production links for origin-less server systems** (see decision 6). Must be done with a key that can read the `production` environment; no agent identity can. Blocks enabling the decision-6 check, because the check makes any such link unrotatable.
 1. **Implement decisions 1–7** in `lucos_creds` (`sync.py` `INTERNAL_ORIGIN`; `storage.go` emit, type, prefix reservation; `updateLinkedCredential` validation step 4). **Includes decision 2a's metadata-tier projection** — the value-blanking exemption must key on the `origin` credential type, so that `ORIGIN_*` is readable at `creds:metadata:read` while `KEY_*`, emitted from the same loop, stays secret-tier.
-2. **Add `extra_hosts: host.docker.internal:host-gateway`** to client compose files adopting `ORIGIN_*` (contingent on decision 4 surviving review).
-3. **Audit linked credentials predating ADR-0003's dev→prod guard** for non-read-only dev→prod scopes.
-4. **Clean up malformed credential-store entries** `set lucos_notes` and `write lucos_notes` — filed and scoped as lucas42/lucos_creds#473, which also settled the "reconcile store systems absent from configy" half of this item as **needing no action**: the divergence is legitimate, and the fix is store-side identifier validation rather than a configy check. Follow-up lucas42/lucos_creds#507 covers refusing to create a namespace silently.
-5. **Fix `TIME_API=http://am.l42.eu`** — plaintext HTTP to a production host — and the two still-open origin drift bugs, lucas42/lucos_media_weightings#267 and lucas42/lucos_time#330.
+2. **Document the convention in decision 8**, in `docs/engineering-patterns.md` in lucas42/lucos, the agents' `CLAUDE.md` in lucas42/lucos_claude_config, and the lucos_creds README. To be done once item 1 is live.
+3. **Add `extra_hosts: host.docker.internal:host-gateway`** to client compose files adopting `ORIGIN_*` (contingent on decision 4 surviving review).
+4. **Audit linked credentials predating ADR-0003's dev→prod guard** for non-read-only dev→prod scopes.
+5. **Clean up malformed credential-store entries** `set lucos_notes` and `write lucos_notes` — done in lucas42/lucos_creds#473, which also settled the "reconcile store systems absent from configy" half of this item as **needing no action**: the divergence is legitimate, and the fix is store-side identifier validation rather than a configy check. Follow-up lucas42/lucos_creds#507 covers refusing to create a namespace silently.
+6. **Fix `TIME_API=http://am.l42.eu`** — plaintext HTTP to a production host, tracked in lucas42/lucos_media_weightings#268 — and the remaining origin drift bug, lucas42/lucos_time#330. (The other, lucas42/lucos_media_weightings#267, has been fixed.)
