@@ -20,6 +20,11 @@ A credential manager for lucos systems
 ## Running
 `docker compose up --build`
 
+## Adding an environment variable
+**A missing environment variable must never stop lucos_creds from starting.** This applies to all three containers, and the only exception is `PORT`. Log an error when the variable is needed instead. If it's used to check access, keep refusing access without it.
+
+Most lucos systems refuse to start when a variable is missing. lucos_creds can't, because it may have to be deployed when there's nowhere to fetch its settings from. Until it's running, nothing else can be built or deployed. See [ADR-0007](docs/adr/0007-server-generated-sidecar-keys-and-self-fetched-settings.md).
+
 ## Testing (server module)
 Run from the `server` directory (`cd server`)
 Run `go test ./src`
